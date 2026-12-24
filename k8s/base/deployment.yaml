@@ -1,0 +1,110 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atendimento
+  labels:
+    app.kubernetes.io/name: atendimento
+    app.kubernetes.io/part-of: oficina-mecanica
+spec:
+  revisionHistoryLimit: 3
+  minReadySeconds: 10
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: atendimento
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atendimento
+        app.kubernetes.io/component: api
+        app.kubernetes.io/part-of: oficina-mecanica
+    spec:
+      automountServiceAccountToken: false
+      # Sem isto o Kubernetes injeta RABBITMQ_PORT=tcp://... e sobrepõe a configuração do serviço.
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: atendimento
+        image: mecanica/atendimento
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 8086
+        envFrom:
+        - configMapRef:
+            name: common-config
+        - configMapRef:
+            name: atendimento-config
+        - secretRef:
+            name: atendimento-secrets
+        env:
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: mecanica-shared-secrets
+              key: JWT_SECRET
+        - name: RABBITMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-secrets
+              key: RABBITMQ_USERNAME
+        - name: RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: rabbitmq-secrets
+              key: RABBITMQ_PASSWORD
+        - name: NEW_RELIC_LICENSE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: newrelic-secrets
+              key: NEW_RELIC_LICENSE_KEY
+              optional: true
+        startupProbe:
+          httpGet:
+            path: /actuator/health/liveness
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 40
+        livenessProbe:
+          httpGet:
+            path: /actuator/health/liveness
+            port: http
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /actuator/health/readiness
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        resources:
+          requests:
+            cpu: 150m
+            memory: 448Mi
+          limits:
+            cpu: "1"
+            memory: 768Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir: {}

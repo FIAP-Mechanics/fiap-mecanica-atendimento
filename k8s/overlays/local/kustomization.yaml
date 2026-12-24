@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: mecanica
+
+resources:
+  - ../../base
+
+patches:
+  - path: config.yaml
+
+images:
+  - name: mecanica/atendimento
+    newTag: fase4

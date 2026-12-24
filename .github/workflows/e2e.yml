@@ -1,0 +1,67 @@
+name: BDD
+
+on:
+  pull_request:
+    branches:
+      - main
+      - homologacao
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bdd:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do atendimento
+        uses: actions/checkout@v5
+        with:
+          path: fiap-mecanica-atendimento
+
+      - name: Checkout do cadastro
+        uses: actions/checkout@v5
+        with:
+          repository: FIAP-Mechanics/fiap-mecanica-cadastro
+          path: fiap-mecanica-cadastro
+
+      - name: Checkout do pagamento
+        uses: actions/checkout@v5
+        with:
+          repository: FIAP-Mechanics/fiap-mecanica-pagamento
+          path: fiap-mecanica-pagamento
+
+      - name: Checkout da execução
+        uses: actions/checkout@v5
+        with:
+          repository: FIAP-Mechanics/fiap-mecanica-execucao
+          path: fiap-mecanica-execucao
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Subir a stack completa
+        working-directory: fiap-mecanica-atendimento
+        run: docker compose -f e2e/compose.yaml up -d --build --wait --wait-timeout 300
+
+      - name: Cenários BDD
+        working-directory: fiap-mecanica-atendimento
+        run: ./mvnw -B -f e2e/pom.xml test
+
+      - name: Logs em caso de falha
+        if: failure()
+        working-directory: fiap-mecanica-atendimento
+        run: docker compose -f e2e/compose.yaml logs --tail=200
+
+      - name: Publicar relatório
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cucumber-report
+          path: fiap-mecanica-atendimento/e2e/target/cucumber.html
+          if-no-files-found: warn

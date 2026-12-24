@@ -1,0 +1,17 @@
+spring:
+  rabbitmq:
+    listener:
+      simple:
+        retry:
+          initial-interval: 20ms
+          max-interval: 100ms
+security:
+  jwt:
+    secret: troque-por-uma-secret-com-pelo-menos-32-caracteres
+notificacao:
+  email-atualizacoes: admin@oficina.com
+  email-remetente: noreply@oficina.com
+saga:
+  verificacao-intervalo: 1h
+outbox:
+  intervalo: 200ms

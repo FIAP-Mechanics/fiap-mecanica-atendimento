@@ -1,0 +1,158 @@
+name: mecanica-e2e
+
+x-servico: &servico
+  restart: unless-stopped
+  mem_limit: 512m
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS http://localhost:$${SERVER_PORT}/actuator/health/readiness"]
+    interval: 5s
+    timeout: 5s
+    retries: 40
+    start_period: 20s
+
+x-comum: &comum
+  JWT_SECRET: 0123456789abcdef0123456789abcdef
+  JWT_ISSUER: http://localhost:8086
+  JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=70.0
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USERNAME: mecanica
+  RABBITMQ_PASSWORD: mecanica
+  MAIL_HOST: mailpit
+  MAIL_PORT: 1025
+  MAIL_SMTP_AUTH: "false"
+  MAIL_SMTP_STARTTLS_ENABLE: "false"
+  NOTIFICACAO_EMAIL_REMETENTE: oficina@mecanica.local
+  NOTIFICACAO_EMAIL_ADMIN: admin@mecanica.local
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+    configs:
+      - source: bancos
+        target: /docker-entrypoint-initdb.d/bancos.sql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  mongodb:
+    image: mongo:8.0
+    command: ["--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status() } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongodb:27017'}]}) } if (!db.hello().isWritablePrimary) quit(1)"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: mecanica
+      RABBITMQ_DEFAULT_PASS: mecanica
+    ports:
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "8025:8025"
+
+  mercadopago:
+    image: node:22-alpine
+    command: ["node", "/app/mercadopago-simulado.mjs"]
+    environment:
+      MERCADOPAGO_WEBHOOK_SECRET: local
+      WEBHOOK_URL: http://pagamento:8082/pagamentos/webhook
+    volumes:
+      - ${REPOS:-../..}/fiap-mecanica-pagamento/simulador:/app:ro
+    ports:
+      - "8090:8090"
+
+  cadastro:
+    <<: *servico
+    build: ${REPOS:-../..}/fiap-mecanica-cadastro
+    image: mecanica/cadastro:fase4
+    environment:
+      <<: *comum
+      SERVER_PORT: 8081
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/mecanica_cadastro
+      SPRING_DATASOURCE_USERNAME: mecanica_cadastro
+      SPRING_DATASOURCE_PASSWORD: cadastro
+    ports:
+      - "8081:8081"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  pagamento:
+    <<: *servico
+    build: ${REPOS:-../..}/fiap-mecanica-pagamento
+    image: mecanica/pagamento:fase4
+    environment:
+      <<: *comum
+      SERVER_PORT: 8082
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/mecanica_pagamento
+      SPRING_DATASOURCE_USERNAME: mecanica_pagamento
+      SPRING_DATASOURCE_PASSWORD: pagamento
+      MERCADOPAGO_BASE_URL: http://mercadopago:8090
+      MERCADOPAGO_ACCESS_TOKEN: local
+      MERCADOPAGO_WEBHOOK_SECRET: local
+      PAGAMENTO_CONSULTA_INTERVALO: 3s
+    ports:
+      - "8082:8082"
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  execucao:
+    <<: *servico
+    build: ${REPOS:-../..}/fiap-mecanica-execucao
+    image: mecanica/execucao:fase4
+    environment:
+      <<: *comum
+      SERVER_PORT: 8083
+      MONGODB_URI: mongodb://mongodb:27017/mecanica_execucao?replicaSet=rs0
+      CADASTRO_SERVICE_URL: http://cadastro:8081
+    ports:
+      - "8083:8083"
+    depends_on:
+      mongodb: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  atendimento:
+    <<: *servico
+    build: ${REPOS:-../..}/fiap-mecanica-atendimento
+    image: mecanica/atendimento:fase4
+    environment:
+      <<: *comum
+      SERVER_PORT: 8086
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/mecanica_atendimento
+      SPRING_DATASOURCE_USERNAME: mecanica_atendimento
+      SPRING_DATASOURCE_PASSWORD: atendimento
+      CADASTRO_SERVICE_URL: http://cadastro:8081
+      EXECUCAO_SERVICE_URL: http://execucao:8083
+      SAGA_PRAZO_PAGAMENTO: ${SAGA_PRAZO_PAGAMENTO:-20s}
+      SAGA_VERIFICACAO_INTERVALO: 2s
+    ports:
+      - "8086:8086"
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+configs:
+  bancos:
+    content: |
+      CREATE ROLE mecanica_cadastro LOGIN PASSWORD 'cadastro';
+      CREATE ROLE mecanica_pagamento LOGIN PASSWORD 'pagamento';
+      CREATE ROLE mecanica_atendimento LOGIN PASSWORD 'atendimento';
+      CREATE DATABASE mecanica_cadastro OWNER mecanica_cadastro;
+      CREATE DATABASE mecanica_pagamento OWNER mecanica_pagamento;
+      CREATE DATABASE mecanica_atendimento OWNER mecanica_atendimento;
+      REVOKE ALL ON DATABASE mecanica_cadastro, mecanica_pagamento, mecanica_atendimento FROM PUBLIC;

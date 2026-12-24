@@ -1,0 +1,86 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - homologacao
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  ENVIRONMENT: ${{ github.ref_name == 'main' && 'producao' || 'homologacao' }}
+  NS: ${{ github.ref_name == 'main' && 'mecanica-production' || 'mecanica-homologacao' }}
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  IMAGE: ghcr.io/fiap-mechanics/mecanica-atendimento
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Build, testes e cobertura mínima
+        run: ./mvnw -B verify
+
+      - name: Login no GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publicar imagem
+        run: |
+          docker build -t "$IMAGE:${GITHUB_SHA::12}" -t "$IMAGE:latest" .
+          docker push "$IMAGE:${GITHUB_SHA::12}"
+          docker push "$IMAGE:latest"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'producao' || 'homologacao' }}
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Conectar ao EKS
+        run: aws eks update-kubeconfig --name "mecanica-$ENVIRONMENT" --region "$AWS_REGION"
+
+      - name: Aplicar manifests
+        run: |
+          sed -i "s|newTag: latest|newTag: ${GITHUB_SHA::12}|" "k8s/overlays/$ENVIRONMENT/kustomization.yaml"
+          kubectl apply -k "k8s/overlays/$ENVIRONMENT"
+          kubectl rollout status deployment/atendimento -n "$NS" --timeout=600s
+
+      - name: Diagnóstico em caso de falha
+        if: failure()
+        run: |
+          kubectl get pods,services,hpa -n "$NS" -o wide || true
+          kubectl logs deployment/atendimento -n "$NS" --tail=100 || true
+          kubectl get events -n "$NS" --sort-by=.lastTimestamp || true

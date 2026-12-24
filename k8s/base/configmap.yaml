@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: atendimento-config
+  labels:
+    app.kubernetes.io/name: atendimento
+    app.kubernetes.io/part-of: oficina-mecanica
+data:
+  SERVER_PORT: "8086"
+  MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
+  SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-mecanica:5432/mecanica_atendimento
+  CADASTRO_SERVICE_URL: http://cadastro:8081
+  EXECUCAO_SERVICE_URL: http://execucao:8083
+  SAGA_PRAZO_PAGAMENTO: 24h
+  MAIL_HOST: smtp.gmail.com
+  MAIL_PORT: "587"
+  MAIL_SMTP_AUTH: "true"
+  MAIL_SMTP_STARTTLS_ENABLE: "true"
+  NOTIFICACAO_EMAIL_ADMIN: skip
+  NOTIFICACAO_EMAIL_REMETENTE: skip

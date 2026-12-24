@@ -1,0 +1,157 @@
+spring:
+  application:
+    name: atendimento-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5437/mecanica_atendimento}
+    username: ${SPRING_DATASOURCE_USERNAME:mecanica}
+    password: ${SPRING_DATASOURCE_PASSWORD:mecanica}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:mecanica}
+    password: ${RABBITMQ_PASSWORD:mecanica}
+    connection-timeout: 5s
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        observation-enabled: true
+        retry:
+          enabled: true
+          max-retries: 4
+          initial-interval: 1s
+          multiplier: 2
+          max-interval: 10s
+  task:
+    scheduling:
+      pool:
+        size: 2
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:seu-email@gmail.com}
+    password: ${MAIL_PASSWORD:sua-senha-de-app}
+    properties:
+      mail:
+        smtp:
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+          auth: ${MAIL_SMTP_AUTH:true}
+          starttls:
+            enable: ${MAIL_SMTP_STARTTLS_ENABLE:true}
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  http:
+    clients:
+      connect-timeout: 2s
+      read-timeout: 10s
+
+server:
+  port: 8086
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    mail:
+      enabled: false
+  observations:
+    enable:
+      spring:
+        security: false
+      tasks:
+        scheduled: false
+  metrics:
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
+        "[http.client.requests]": true
+  tracing:
+    sampling:
+      probability: 1.0
+    export:
+      otlp:
+        enabled: ${OBSERVABILITY_EXPORT_ENABLED:false}
+  logging:
+    export:
+      otlp:
+        enabled: false
+  otlp:
+    metrics:
+      export:
+        enabled: ${OBSERVABILITY_EXPORT_ENABLED:false}
+        url: ${OTLP_ENDPOINT:https://otlp.nr-data.net}/v1/metrics
+        step: 60s
+        aggregation-temporality: delta
+        histogram-flavor: base2-exponential-bucket-histogram
+        headers:
+          api-key: ${NEW_RELIC_LICENSE_KEY:}
+  opentelemetry:
+    resource-attributes:
+      "[deployment.environment]": ${DEPLOYMENT_ENVIRONMENT:local}
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTLP_ENDPOINT:https://otlp.nr-data.net}/v1/traces
+          headers:
+            api-key: ${NEW_RELIC_LICENSE_KEY:}
+
+logging:
+  structured:
+    format:
+      console: logstash
+    json:
+      context:
+        include: true
+      rename:
+        traceId: trace.id
+        spanId: span.id
+      add:
+        "[service.name]": ${spring.application.name}
+        "[deployment.environment]": ${DEPLOYMENT_ENVIRONMENT:local}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+security:
+  jwt:
+    secret: ${JWT_SECRET:0123456789abcdef0123456789abcdef}
+    expiration-seconds: ${JWT_EXPIRATION_SECONDS:3600}
+    issuer: ${JWT_ISSUER:http://localhost:8086}
+
+notificacao:
+  email-atualizacoes: ${NOTIFICACAO_EMAIL_ADMIN:skip}
+  email-remetente: ${NOTIFICACAO_EMAIL_REMETENTE:skip}
+
+clients:
+  cadastro-service:
+    base-url: ${CADASTRO_SERVICE_URL:http://localhost:8081}
+  execucao-service:
+    base-url: ${EXECUCAO_SERVICE_URL:http://localhost:8083}
+
+saga:
+  prazo-pagamento: ${SAGA_PRAZO_PAGAMENTO:24h}
+  prazo-etapa: ${SAGA_PRAZO_ETAPA:5m}
+  max-reenvios: ${SAGA_MAX_REENVIOS:3}
+  verificacao-intervalo: ${SAGA_VERIFICACAO_INTERVALO:10s}
+
+outbox:
+  intervalo: ${OUTBOX_INTERVALO:1s}
